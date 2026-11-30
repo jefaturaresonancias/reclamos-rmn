@@ -16,7 +16,64 @@ function clearPin() { sessionStorage.removeItem(PIN_KEY); }
 // Ya no hay nada que configurar (la URL es fija), pero se mantiene esta
 // función para no tener que tocar las 5 páginas que la llaman como wrapper
 // antes de verificarPin().
-function verificarConfig(callback) { callback(); }
+// 30/11/2026: de paso pregunta (en paralelo, sin demorar nada) si el
+// sistema está apagado — ver mostrarSistemaApagado() más abajo.
+function verificarConfig(callback) {
+  _consultarSistemaApagado();
+  callback();
+}
+
+// ── Sistema apagado (30/11/2026) ────────────────────────────────────
+// Con el backend en modo apagado (MODO_APAGADO en Railway, ver
+// src/acceso.js en reclamos-rmn-backend) no entra ningún PIN: esta
+// pantalla tapa la página (encima de la del PIN) en vez de dejar que el
+// personal pruebe PINes o vea errores sueltos. No se cierra; cuando el
+// sistema se vuelve a prender, alcanza con recargar.
+const TURNOS_INFORMES_URL = 'https://turnos-informes-backend-production.up.railway.app/';
+function mostrarSistemaApagado() {
+  if (document.getElementById('apagado-overlay')) return;
+  const overlay = document.createElement('div');
+  overlay.id = 'apagado-overlay';
+  overlay.setAttribute('role', 'alert');
+  overlay.innerHTML = `
+    <style>
+      #apagado-overlay{position:fixed;inset:0;z-index:10000;background:#0d0f14;padding:16px;
+        display:flex;align-items:center;justify-content:center;font-family:'DM Sans',sans-serif;}
+      #apagado-box{background:#13161e;border:1px solid #252a38;border-radius:20px;padding:40px 32px;
+        width:360px;max-width:100%;display:flex;flex-direction:column;gap:12px;text-align:center;}
+      #apagado-box .apagado-icon{font-size:2rem;}
+      #apagado-box h2{font-family:'DM Serif Display',serif;font-weight:400;font-size:1.3rem;color:#e8ecf4;margin:0;}
+      #apagado-box p{font-size:.85rem;color:#8892aa;line-height:1.5;margin:0;}
+      #apagado-box a{margin-top:6px;padding:12px 20px;border-radius:10px;background:#4f7cff;color:#fff;
+        text-decoration:none;font-size:.9rem;font-weight:500;}
+      #apagado-box a:hover{background:#3a68f0;}
+      #apagado-box a:focus-visible{outline:2px solid #e8ecf4;outline-offset:2px;}
+    </style>
+    <div id="apagado-box">
+      <div class="apagado-icon" aria-hidden="true">🔒</div>
+      <h2>Sistema fuera de servicio</h2>
+      <p>Este sistema no está disponible por el momento.</p>
+      <p>Administrativos: Turnos e Informes sigue funcionando.</p>
+      <a href="${TURNOS_INFORMES_URL}">Ir a Turnos e Informes</a>
+    </div>`;
+  document.body.appendChild(overlay);
+}
+
+// Una consulta liviana sin PIN (action=estado). Si no contesta, se sigue
+// como siempre: nunca frena el uso normal.
+async function _consultarSistemaApagado() {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 10000);
+  try {
+    const res = await fetch(`${getApiUrl()}?action=estado`, { signal: ctrl.signal });
+    const data = res.ok ? await res.json() : null;
+    if (data && data.apagado) mostrarSistemaApagado();
+  } catch (err) {
+    // sin conexión: lo resuelve la pantalla del PIN como siempre
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 // Pantalla de PIN — protege todo el sistema (nombre, DNI, diagnóstico,
 // informes de pacientes) mientras no haya un login real. El PIN nunca vive
@@ -156,6 +213,10 @@ async function _validarPin(pin) {
     return { mensaje: `⚠️ Respuesta inesperada del servidor: ${NO_REVISADO} Probá de nuevo en un momento.` };
   }
   if (data && data.ok) return { ok: true };
+  if (data && data.apagado) {
+    mostrarSistemaApagado();
+    return { mensaje: '🔒 Sistema fuera de servicio.' };
+  }
   if (data && data.error === 'PIN inválido') return { pinIncorrecto: true };
   console.warn('Validación de PIN:', data && data.error);
   return { mensaje: `⚠️ El servidor tuvo un problema: ${NO_REVISADO} Probá de nuevo en un momento.` };
@@ -172,6 +233,7 @@ async function apiGet(params = {}) {
   const res = await fetch(`${url}?${qs}`);
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = await res.json();
+  if (data && data.apagado) mostrarSistemaApagado();
   if (data && data.ok === false && data.error === 'PIN inválido') clearPin();
   return data;
 }
@@ -187,6 +249,7 @@ async function apiPost(body) {
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = await res.json();
+  if (data && data.apagado) mostrarSistemaApagado();
   if (data && data.ok === false && data.error === 'PIN inválido') clearPin();
   return data;
 }
@@ -408,6 +471,8 @@ async function _jefaturaRpc(fn, args) {
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const json = await res.json();
+  // La agenda (sistema2) también se apaga con su propio interruptor.
+  if (json && json.apagado) mostrarSistemaApagado();
   if (!json.ok) throw new Error(json.error || 'Error de la agenda');
   return json;
 }
