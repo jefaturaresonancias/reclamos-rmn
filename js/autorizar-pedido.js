@@ -18,7 +18,7 @@
 const MEDICOS_AUTORIZANTES = [
   'Dr. Weissman Marcelo',
   'Dr. Santapichi Daniel',
-  'Dra. Barroquismo Estefania',
+  'Dra. Barloqui Estefania',
   'Dra. Aguilera Alejandra',
   'Dra. Rodriguez Fabiana',
 ];
