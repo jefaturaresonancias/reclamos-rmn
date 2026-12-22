@@ -143,6 +143,17 @@
     .columnas.dos{max-width:1440px;display:grid;grid-template-columns:1fr 1fr;column-gap:8px;align-items:start;}
     #revisiones{padding-bottom:0;}
     #revisiones:empty{display:none;}
+    /* Recitados (21/12/2026): debajo de Revisión, misma columna. */
+    .columnas > .col-izq > .wrap{max-width:none;margin:0;}
+    #recitados{padding-top:8px;padding-bottom:0;}
+    #recitados:empty{display:none;}
+    .columnas.dos #recitados{padding-bottom:60px;}
+    .rct-card{border-color:rgba(236,72,153,.35);}
+    .seccion-titulo span.rct{background:rgba(236,72,153,.15);color:#ec4899;}
+    .rct-acciones{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px;}
+    .rct-acciones input[type=date]{background:var(--surface2);border:1px solid var(--border);border-radius:10px;color:var(--text);padding:8px 10px;font:inherit;font-size:.85rem;}
+    .rct-acciones a{font-size:.82rem;color:var(--info);text-decoration:none;padding:8px 4px;}
+    .rct-acciones a:hover{text-decoration:underline;}
     .columnas.dos #revisiones{padding-bottom:60px;}
     @media (max-width:1100px){
       .columnas.dos{grid-template-columns:1fr;max-width:760px;}
@@ -235,7 +246,10 @@
   </section>
 
   <div class="columnas" id="columnas">
-    <div class="wrap" id="revisiones"></div>
+    <div class="col-izq">
+      <div class="wrap" id="revisiones"></div>
+      <div class="wrap" id="recitados"></div>
+    </div>
     <div class="wrap" id="wrap">
       <div class="spinner"></div>
     </div>
@@ -288,8 +302,9 @@
     function actualizarBadge() {
       document.getElementById('contadorBadge').textContent =
         _pedidos.length + (_pedidos.length === 1 ? ' pedido autorizado' : ' pedidos autorizados') +
-        (_revisiones.length ? ` · ${_revisiones.length} en revisión` : '');
-      document.getElementById('columnas').classList.toggle('dos', _revisiones.length > 0 && _pedidos.length > 0);
+        (_revisiones.length ? ` · ${_revisiones.length} en revisión` : '') +
+        (_recitados.length ? ` · ${_recitados.length} para recitar` : '');
+      document.getElementById('columnas').classList.toggle('dos', (_revisiones.length > 0 || _recitados.length > 0) && _pedidos.length > 0);
     }
 
     function esc(s) {
@@ -346,6 +361,60 @@
         toast('❌ Error: ' + err.message, 'error');
         btn.disabled = false;
         btn.textContent = '✔ Listo, revisado';
+      }
+    }
+
+    // Apartado Recitados (21/12/2026, a pedido): pacientes para volver a
+    // citar — los que marca el PEL con estado RECITAR (bot-pel-recitados.js)
+    // y los que pide un médico desde reclamos. Técnicos, igual que
+    // administración, llama al paciente, le da el turno en la agenda y anota
+    // acá la fecha: el recitado pasa a "con turno" y cuando el paciente viene
+    // el bot lo confirma en el RIS y vuelve al médico.
+    let _recitados = [];
+
+    function renderRecitados() {
+      actualizarBadge();
+      const cont = document.getElementById('recitados');
+      if (!_recitados.length) { cont.innerHTML = ''; return; }
+      const hoy = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' });
+      cont.innerHTML = `<div class="seccion-titulo">🔁 Recitados — llamar y dar turno <span class="rct">${_recitados.length}</span></div>` +
+        _recitados.map(r => `
+        <div class="card rct-card">
+          <div class="card-head">
+            <div>
+              <div class="card-nombre">${esc(r.apellido)}, ${esc(r.nombre)}</div>
+              <div class="card-meta">
+                <span>DNI <b>${esc(r.dni)}</b></span>
+                <span>Estudio del ${esc(r.fechaEstudio || '—')}</span>
+                <span>${esc(r.recitarCodigo || '')}</span>
+              </div>
+            </div>
+            <span class="card-badge">${esc(r.estudio)}</span>
+          </div>
+          <div class="card-diag">💬 ${esc(r.recitarMotivo || 'Recitar')}</div>
+          <div class="rct-acciones">
+            <a href="https://jefaturaresonancias.github.io/resonancia-pwa/" target="_blank" rel="noopener">📅 Abrir agenda</a>
+            <input type="date" id="rct-fecha-${esc(r.id)}" value="${hoy}" aria-label="Fecha del turno nuevo" />
+            <button class="btn btn-confirmar" id="btn-rct-${esc(r.id)}" onclick="confirmarTurnoRecitado('${esc(r.id)}')">✔ Turno dado</button>
+          </div>
+        </div>`).join('');
+    }
+
+    async function confirmarTurnoRecitado(id) {
+      const fecha = (document.getElementById(`rct-fecha-${id}`) || {}).value || '';
+      if (!fecha) { toast('Elegí la fecha del turno nuevo', 'error'); return; }
+      const btn = document.getElementById(`btn-rct-${id}`);
+      btn.disabled = true;
+      btn.textContent = 'Guardando...';
+      try {
+        await asignarTurnoRecitado(id, fecha);
+        _recitados = _recitados.filter(r => r.id !== id);
+        renderRecitados();
+        toast('✅ Turno anotado — cuando el paciente venga, el médico lo ve', 'ok');
+      } catch (err) {
+        toast('❌ Error: ' + err.message, 'error');
+        btn.disabled = false;
+        btn.textContent = '✔ Turno dado';
       }
     }
 
@@ -870,9 +939,10 @@
     async function cargar() {
       try {
         // Revisiones aparte: si fallan, los pedidos se tienen que ver igual.
-        const [todos, config, revisiones] = await Promise.all([
+        const [todos, config, revisiones, recitados] = await Promise.all([
           getPedidosTurno(), resonanciaPwaConfig(),
           getRevisiones().catch(err => { console.error('Revisiones:', err); return []; }),
+          getRecitados().catch(err => { console.error('Recitados:', err); return []; }),
         ]);
         cargarAvisoTecnicos();
         _pedidos = todos.filter(p => p.estado === 'autorizado');
@@ -880,7 +950,9 @@
         _turnosVinculados = new Set(todos.filter(p => p.turnoId).map(p => String(p.turnoId)));
         _estudiosConfig = config.estudios || {};
         _revisiones = revisiones || [];
+        _recitados = recitados || [];
         renderRevisiones();
+        renderRecitados();
         render();
       } catch (err) {
         if (err.message === 'PIN inválido') { _sesionVencida(); return; }
