@@ -343,8 +343,23 @@ async function recitarReclamo(id, motivo) {
   if (!result.ok) throw new Error(result.error);
   return result;
 }
-async function asignarTurnoRecitado(id, fechaNuevo) {
-  const result = await apiPost({ action: 'asignarTurno', id, fechaNuevo });
+// Dar turno a un recitado o cambiarle la fecha. `origen`: 'Técnicos' o
+// 'Administrativo' — queda en el log y en la lista "Con turno dado".
+async function asignarTurnoRecitado(id, fechaNuevo, origen) {
+  const result = await apiPost({ action: 'asignarTurno', id, fechaNuevo, origen });
+  if (!result.ok) throw new Error(result.error);
+  return result;
+}
+// Recitados con turno dado que todavía no vinieron (26/12/2026), con
+// turnoDadoEn/turnoDadoDesde y recitarFechaNuevoIso para "Cambiar fecha".
+async function getRecitadosConTurno() {
+  const result = await apiGet({ action: 'recitadosConTurno' });
+  if (!result.ok) throw new Error(result.error);
+  return result.data;
+}
+// "↩ Deshacer": el recitado vuelve a la lista para llamar y dar turno.
+async function deshacerTurnoRecitado(id, origen) {
+  const result = await apiPost({ action: 'deshacerTurnoRecitado', id, origen });
   if (!result.ok) throw new Error(result.error);
   return result;
 }

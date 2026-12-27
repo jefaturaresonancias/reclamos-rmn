@@ -154,6 +154,19 @@
     .rct-acciones input[type=date]{background:var(--surface2);border:1px solid var(--border);border-radius:10px;color:var(--text);padding:8px 10px;font:inherit;font-size:.85rem;}
     .rct-acciones a{font-size:.82rem;color:var(--info);text-decoration:none;padding:8px 4px;}
     .rct-acciones a:hover{text-decoration:underline;}
+    /* Recitados con turno dado (26/12/2026): cambiar la fecha o deshacer. */
+    .seccion-titulo.con-turno{margin-top:12px;}
+    .rct-turno{font-size:.85rem;margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;}
+    .rct-vencido{font-size:.72rem;color:var(--accent);background:rgba(245,158,11,.12);padding:2px 9px;border-radius:100px;}
+    .rct-anotado{font-size:.74rem;color:var(--text2);margin-top:4px;}
+    .rct-cambio input[type=date]{width:auto;flex:1;min-width:150px;}
+    .rct-cambio .btn{padding:9px 14px;}
+    .btn-secundario{background:var(--surface2);border:1px solid var(--border);color:var(--text);}
+    .btn-secundario:hover{border-color:var(--info);}
+    .btn-deshacer{background:transparent;border:1px solid rgba(239,68,68,.4);color:#fca5a5;}
+    .btn-deshacer:hover{background:rgba(239,68,68,.08);}
+    .rct-cambio .btn:disabled{opacity:.5;cursor:not-allowed;}
+    .rct-cambio .btn:focus-visible{outline:2px solid var(--info);outline-offset:2px;}
     .columnas.dos #revisiones{padding-bottom:60px;}
     @media (max-width:1100px){
       .columnas.dos{grid-template-columns:1fr;max-width:760px;}
@@ -304,7 +317,8 @@
         _pedidos.length + (_pedidos.length === 1 ? ' pedido autorizado' : ' pedidos autorizados') +
         (_revisiones.length ? ` · ${_revisiones.length} en revisión` : '') +
         (_recitados.length ? ` · ${_recitados.length} para recitar` : '');
-      document.getElementById('columnas').classList.toggle('dos', (_revisiones.length > 0 || _recitados.length > 0) && _pedidos.length > 0);
+      document.getElementById('columnas').classList.toggle('dos',
+        (_revisiones.length > 0 || _recitados.length > 0 || _recitadosConTurno.length > 0) && _pedidos.length > 0);
     }
 
     function esc(s) {
@@ -371,13 +385,27 @@
     // acá la fecha: el recitado pasa a "con turno" y cuando el paciente viene
     // el bot lo confirma en el RIS y vuelve al médico.
     let _recitados = [];
+    // Con turno dado y todavía sin venir (26/12/2026, a pedido: al dar el
+    // turno desaparecían y no se sabía dónde había quedado). Se les puede
+    // cambiar la fecha o deshacer el turno; muestra cuándo y desde dónde se
+    // anotó. Lo de la agenda se cambia en la agenda: esto es solo el recitado.
+    let _recitadosConTurno = [];
+    const ORIGEN = 'Técnicos';
+
+    // (hoyIsoAR viene de js/autorizar-pedido.js.)
+    // '2026-12-29' → 'Martes 29/12/2026'
+    function fechaConDia(iso) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(iso || '')) return '';
+      const dia = new Date(iso + 'T12:00:00Z').toLocaleDateString('es-AR', { weekday: 'long', timeZone: 'UTC' });
+      return dia.charAt(0).toUpperCase() + dia.slice(1) + ' ' + iso.split('-').reverse().join('/');
+    }
 
     function renderRecitados() {
       actualizarBadge();
       const cont = document.getElementById('recitados');
-      if (!_recitados.length) { cont.innerHTML = ''; return; }
-      const hoy = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' });
-      cont.innerHTML = `<div class="seccion-titulo">🔁 Recitados — llamar y dar turno <span class="rct">${_recitados.length}</span></div>` +
+      if (!_recitados.length && !_recitadosConTurno.length) { cont.innerHTML = ''; return; }
+      const hoy = hoyIsoAR();
+      cont.innerHTML = (_recitados.length ? `<div class="seccion-titulo">🔁 Recitados — llamar y dar turno <span class="rct">${_recitados.length}</span></div>` +
         _recitados.map(r => `
         <div class="card rct-card">
           <div class="card-head">
@@ -397,7 +425,42 @@
             <input type="date" id="rct-fecha-${esc(r.id)}" value="${hoy}" aria-label="Fecha del turno nuevo" />
             <button class="btn btn-confirmar" id="btn-rct-${esc(r.id)}" onclick="confirmarTurnoRecitado('${esc(r.id)}')">✔ Turno dado</button>
           </div>
-        </div>`).join('');
+        </div>`).join('') : '') +
+        (_recitadosConTurno.length ? `<div class="seccion-titulo con-turno">📅 Recitados con turno dado <span class="rct">${_recitadosConTurno.length}</span></div>` +
+        _recitadosConTurno.map(r => {
+          const iso = r.recitarFechaNuevoIso || '';
+          const anotado = r.turnoDadoEn
+            ? `Anotado el ${esc(r.turnoDadoEn)}${r.turnoDadoDesde ? ' desde ' + esc(r.turnoDadoDesde) : ''}` : '';
+          return `
+        <div class="card rct-card">
+          <div class="card-head">
+            <div>
+              <div class="card-nombre">${esc(r.apellido)}, ${esc(r.nombre)}</div>
+              <div class="card-meta">
+                <span>DNI <b>${esc(r.dni)}</b></span>
+                <span>${esc(r.recitarCodigo || '')}</span>
+              </div>
+            </div>
+            <span class="card-badge">${esc(r.estudio)}</span>
+          </div>
+          <div class="rct-turno">📅 Turno nuevo: <b>${esc(fechaConDia(iso) || r.recitarFechaNuevo || 'sin fecha')}</b>
+            ${iso && iso < hoy ? '<span class="rct-vencido">Ya pasó la fecha y todavía no figura que haya venido</span>' : ''}</div>
+          ${anotado ? `<div class="rct-anotado">${anotado}</div>` : ''}
+          <div class="rct-acciones rct-cambio">
+            <input type="date" id="rct-nueva-${esc(r.id)}" value="${esc(iso)}" aria-label="Fecha nueva del turno" />
+            <button type="button" class="btn btn-secundario" id="btn-rct-cambiar-${esc(r.id)}" onclick="cambiarFechaRecitado('${esc(r.id)}')">Cambiar fecha</button>
+            <button type="button" class="btn btn-deshacer" id="btn-rct-deshacer-${esc(r.id)}" onclick="deshacerRecitado('${esc(r.id)}')">↩ Deshacer turno</button>
+          </div>
+        </div>`;
+        }).join('') : '');
+    }
+
+    // Vuelve a pedir las dos listas (el que se dio pasa a "con turno dado").
+    async function recargarRecitados() {
+      const [paraLlamar, conTurno] = await Promise.all([getRecitados(), getRecitadosConTurno()]);
+      _recitados = paraLlamar || [];
+      _recitadosConTurno = conTurno || [];
+      renderRecitados();
     }
 
     async function confirmarTurnoRecitado(id) {
@@ -407,15 +470,56 @@
       btn.disabled = true;
       btn.textContent = 'Guardando...';
       try {
-        await asignarTurnoRecitado(id, fecha);
-        _recitados = _recitados.filter(r => r.id !== id);
-        renderRecitados();
-        toast('✅ Turno anotado — cuando el paciente venga, el médico lo ve', 'ok');
+        await asignarTurnoRecitado(id, fecha, ORIGEN);
       } catch (err) {
         toast('❌ Error: ' + err.message, 'error');
         btn.disabled = false;
         btn.textContent = '✔ Turno dado';
+        return;
       }
+      try { await recargarRecitados(); }
+      catch (err) { console.error('Recitados:', err); _recitados = _recitados.filter(r => r.id !== id); renderRecitados(); }
+      toast('✅ Turno anotado — quedó abajo, en "Recitados con turno dado"', 'ok');
+    }
+
+    async function cambiarFechaRecitado(id) {
+      const r = _recitadosConTurno.find(x => x.id === id) || {};
+      const fecha = (document.getElementById(`rct-nueva-${id}`) || {}).value || '';
+      if (!fecha) { toast('Elegí la fecha nueva del turno', 'error'); return; }
+      if (fecha === r.recitarFechaNuevoIso) { toast('Es la misma fecha que ya tiene', 'error'); return; }
+      const btn = document.getElementById(`btn-rct-cambiar-${id}`);
+      btn.disabled = true;
+      btn.textContent = 'Guardando...';
+      try {
+        await asignarTurnoRecitado(id, fecha, ORIGEN);
+      } catch (err) {
+        toast('❌ Error: ' + err.message, 'error');
+        btn.disabled = false;
+        btn.textContent = 'Cambiar fecha';
+        return;
+      }
+      try { await recargarRecitados(); } catch (err) { console.error('Recitados:', err); }
+      toast(`✅ Fecha cambiada al ${fechaConDia(fecha)} — movelo también en la agenda`, 'ok');
+    }
+
+    async function deshacerRecitado(id) {
+      const r = _recitadosConTurno.find(x => x.id === id) || {};
+      if (!confirm(`¿Deshacer el turno de ${r.apellido || 'este paciente'}${r.nombre ? ', ' + r.nombre : ''}?\n\n` +
+        'Vuelve a la lista para llamar y dar turno. Si ya estaba cargado en la agenda, anulalo allá también.')) return;
+      const btn = document.getElementById(`btn-rct-deshacer-${id}`);
+      btn.disabled = true;
+      btn.textContent = 'Deshaciendo...';
+      try {
+        await deshacerTurnoRecitado(id, ORIGEN);
+      } catch (err) {
+        toast('❌ Error: ' + err.message, 'error');
+        btn.disabled = false;
+        btn.textContent = '↩ Deshacer turno';
+        return;
+      }
+      try { await recargarRecitados(); }
+      catch (err) { console.error('Recitados:', err); _recitadosConTurno = _recitadosConTurno.filter(x => x.id !== id); renderRecitados(); }
+      toast('↩ Turno deshecho — volvió a "Recitados — llamar y dar turno"', 'ok');
     }
 
     function render() {
@@ -939,10 +1043,11 @@
     async function cargar() {
       try {
         // Revisiones aparte: si fallan, los pedidos se tienen que ver igual.
-        const [todos, config, revisiones, recitados] = await Promise.all([
+        const [todos, config, revisiones, recitados, recitadosConTurno] = await Promise.all([
           getPedidosTurno(), resonanciaPwaConfig(),
           getRevisiones().catch(err => { console.error('Revisiones:', err); return []; }),
           getRecitados().catch(err => { console.error('Recitados:', err); return []; }),
+          getRecitadosConTurno().catch(err => { console.error('Recitados con turno:', err); return []; }),
         ]);
         cargarAvisoTecnicos();
         _pedidos = todos.filter(p => p.estado === 'autorizado');
@@ -951,6 +1056,7 @@
         _estudiosConfig = config.estudios || {};
         _revisiones = revisiones || [];
         _recitados = recitados || [];
+        _recitadosConTurno = recitadosConTurno || [];
         renderRevisiones();
         renderRecitados();
         render();

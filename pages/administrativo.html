@@ -182,6 +182,16 @@
       border:1px solid var(--border);border-radius:8px;color:var(--text);
       font-family:'DM Sans',sans-serif;font-size:.82rem;outline:none;width:auto;}
     input.fecha-rctr:focus{border-color:var(--recitar);}
+    /* Recitados con turno: cambiar la fecha o deshacer (26/12/2026) */
+    .btn-deshacer-turno{padding:8px 16px;border-radius:8px;background:transparent;
+      border:1px solid rgba(239,68,68,.35);color:#fca5a5;cursor:pointer;font-family:'DM Sans',sans-serif;
+      font-size:.82rem;font-weight:500;transition:all .2s;}
+    .btn-deshacer-turno:hover{background:rgba(239,68,68,.1);}
+    .btn-deshacer-turno:disabled{opacity:.5;cursor:not-allowed;}
+    .recitado-anotado{font-size:.76rem;color:var(--text2);display:flex;gap:8px;flex-wrap:wrap;align-items:center;}
+    .recitado-vencido{font-size:.72rem;color:#fbbf24;background:rgba(251,191,36,.12);padding:2px 9px;border-radius:100px;}
+    .recitado-vino{font-size:.8rem;color:#34d399;background:rgba(16,185,129,.08);
+      border:1px solid rgba(16,185,129,.2);border-radius:8px;padding:8px 12px;}
 
     /* Vinculado */
     .vinculado-info{background:rgba(16,185,129,.08);border:1px solid rgba(16,185,129,.2);
@@ -549,6 +559,9 @@
   <script>
     let todosLosReclamos = [];
     let recitadosData    = [];
+    // Con turno y sin venir todavía, con cuándo/desde dónde se anotó
+    // (getRecitadosConTurno, 26/12/2026) — completa la pestaña "turno asignado".
+    let recitadosConTurnoData = [];
     let editId           = null;
     let turnoVinculado   = null;
     let categoriaActual  = '';
@@ -746,11 +759,35 @@ function cargarStats(s) {
       const lista = document.getElementById('listaRecitados');
       lista.innerHTML = '<div class="loading"><div class="spinner"></div>Cargando...</div>';
       try {
-        recitadosData = await getRecitados();
+        const [paraLlamar, conTurno] = await Promise.all([
+          getRecitados(),
+          getRecitadosConTurno().catch(e => { console.error('Recitados con turno:', e); return null; }),
+        ]);
+        recitadosData = paraLlamar;
+        if (conTurno) recitadosConTurnoData = conTurno;
         renderRecitadosAdmin();
       } catch(e) {
         lista.innerHTML = `<div class="empty"><span>⚠️</span>Error: ${e.message}</div>`;
       }
+    }
+
+    // Después de dar, cambiar o deshacer un turno: dashboard + lista con turno.
+    async function refrescarRecitadosAdmin() {
+      await Promise.all([
+        recargar(),
+        getRecitadosConTurno().then(c => { recitadosConTurnoData = c || []; })
+          .catch(e => console.error('Recitados con turno:', e)),
+      ]);
+      if (categoriaActual === 'recitados') renderRecitadosAdmin();
+    }
+
+    const escHtml = s => String(s == null ? '' : s).replace(/[&<>"']/g, c =>
+      ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    // '2026-12-29' → 'Martes 29/12/2026'
+    function fechaConDia(iso) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(iso || '')) return '';
+      const dia = new Date(iso + 'T12:00:00Z').toLocaleDateString('es-AR', { weekday: 'long', timeZone: 'UTC' });
+      return dia.charAt(0).toUpperCase() + dia.slice(1) + ' ' + iso.split('-').reverse().join('/');
     }
 
     function subFiltrarRecitados(tipo){
@@ -777,20 +814,20 @@ function cargarStats(s) {
         lista.innerHTML = recitadosData.map(r => `
           <div class="recitado-admin-card">
             <div class="recitado-admin-header">
-              <div class="card-num" style="min-width:auto">#${r.nroReclamo || r.id}</div>
+              <div class="card-num" style="min-width:auto">#${escHtml(r.nroReclamo || r.id)}</div>
               <div style="flex:1">
-                <div style="font-weight:600;font-size:.95rem">${r.apellido}, ${r.nombre}</div>
+                <div style="font-weight:600;font-size:.95rem">${escHtml(r.apellido)}, ${escHtml(r.nombre)}</div>
                 <div style="font-size:.78rem;color:var(--text3);margin-top:2px">
-                  DNI ${r.dni} · ${r.estudio}
+                  DNI ${escHtml(r.dni)} · ${escHtml(r.estudio)}
                 </div>
                 <div style="font-size:.72rem;color:var(--text3);margin-top:2px">
-                  Turno original: ${r.fechaEstudio || '—'} · Retraso: ${r.retraso || 0}d
+                  Turno original: ${escHtml(r.fechaEstudio || '—')} · Retraso: ${escHtml(r.retraso || 0)}d
                 </div>
               </div>
-              <span class="recitado-code-badge">${r.recitarCodigo}</span>
+              <span class="recitado-code-badge">${escHtml(r.recitarCodigo)}</span>
             </div>
             <div class="recitado-motivo-box">
-              💬 <strong>Motivo médico:</strong> ${r.recitarMotivo}
+              💬 <strong>Motivo médico:</strong> ${escHtml(r.recitarMotivo)}
             </div>
             <div class="recitado-actions">
               <a class="btn-agenda"
@@ -803,7 +840,9 @@ function cargarStats(s) {
           </div>`).join('');
 
       } else {
-        // Lista de pacientes con turno YA asignado (estado === 'recitado')
+        // Lista de pacientes con turno YA asignado (estado === 'recitado').
+        // Los que todavía no vinieron se pueden cambiar de fecha o deshacer
+        // (26/12/2026); los que ya vinieron los tiene el médico.
         const recitadosConTurno = todosLosReclamos.filter(r => r.estado === 'recitado');
         ultimaListaRenderizada = recitadosConTurno;
         actualizarListaHeader('recitado', recitadosConTurno.length);
@@ -812,22 +851,76 @@ function cargarStats(s) {
             '<div class="empty"><span>📭</span>No hay pacientes con turno reasignado todavía.</div>';
           return;
         }
-        lista.innerHTML = recitadosConTurno.map(r => `
+        const hoy = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' });
+        lista.innerHTML = recitadosConTurno.map(r => {
+          const extra = recitadosConTurnoData.find(x => x.id === r.id) || {};
+          const iso = extra.recitarFechaNuevoIso || _aIso(r.recitarFechaNuevo) || '';
+          const id = escHtml(r.id);
+          const anotado = extra.turnoDadoEn
+            ? `Anotado el ${escHtml(extra.turnoDadoEn)}${extra.turnoDadoDesde ? ' desde ' + escHtml(extra.turnoDadoDesde) : ''}` : '';
+          return `
           <div class="recitado-admin-card">
             <div class="recitado-admin-header">
-              <div class="card-num" style="min-width:auto">#${r.nroReclamo || r.id}</div>
+              <div class="card-num" style="min-width:auto">#${escHtml(r.nroReclamo || r.id)}</div>
               <div style="flex:1">
-                <div style="font-weight:600;font-size:.95rem">${r.apellido}, ${r.nombre}</div>
+                <div style="font-weight:600;font-size:.95rem">${escHtml(r.apellido)}, ${escHtml(r.nombre)}</div>
                 <div style="font-size:.78rem;color:var(--text3);margin-top:2px">
-                  DNI ${r.dni} · ${r.estudio}
+                  DNI ${escHtml(r.dni)} · ${escHtml(r.estudio)}
                 </div>
               </div>
-              <span class="recitado-code-badge">📅 ${r.recitarFechaNuevo || 'turno asignado'}</span>
+              <span class="recitado-code-badge">📅 ${escHtml(fechaConDia(iso) || r.recitarFechaNuevo || 'turno asignado')}</span>
             </div>
             ${r.recitarMotivo ? `<div class="recitado-motivo-box">
-              💬 <strong>Motivo:</strong> ${r.recitarMotivo}</div>` : ''}
-          </div>`).join('');
+              💬 <strong>Motivo:</strong> ${escHtml(r.recitarMotivo)}</div>` : ''}
+            ${r.recitarAtendidoEn
+              ? '<div class="recitado-vino">✅ Ya vino al turno nuevo — ahora lo informa el médico</div>'
+              : `${anotado || (iso && iso < hoy) ? `<div class="recitado-anotado">${anotado ? `<span>${anotado}</span>` : ''}
+                  ${iso && iso < hoy ? '<span class="recitado-vencido">Ya pasó la fecha y todavía no figura que haya venido</span>' : ''}</div>` : ''}
+            <div class="recitado-actions">
+              <input type="date" class="fecha-rctr" id="fecha-cambio-${id}" value="${escHtml(iso)}" aria-label="Fecha nueva del turno" />
+              <button class="btn-confirmar-turno" id="btn-cambiar-${id}"
+                onclick="cambiarFechaRecitadoAdmin('${id}')">Cambiar fecha</button>
+              <button class="btn-deshacer-turno" id="btn-deshacer-${id}"
+                onclick="deshacerRecitadoAdmin('${id}')">↩ Deshacer turno</button>
+            </div>`}
+          </div>`;
+        }).join('');
       }
+    }
+
+    async function cambiarFechaRecitadoAdmin(id) {
+      const r = todosLosReclamos.find(x => x.id === id) || {};
+      const fecha = (document.getElementById(`fecha-cambio-${id}`) || {}).value || '';
+      if (!fecha) { toast('⚠️ Elegí la fecha nueva del turno', 'warn'); return; }
+      if (fecha === _aIso(r.recitarFechaNuevo)) { toast('⚠️ Es la misma fecha que ya tiene', 'warn'); return; }
+      const btn = document.getElementById(`btn-cambiar-${id}`);
+      if (btn) { btn.disabled = true; btn.textContent = '⏳ Guardando...'; }
+      try {
+        await asignarTurnoRecitado(id, fecha, 'Administrativo');
+      } catch(e) {
+        toast('❌ Error: ' + e.message, 'error');
+        if (btn) { btn.disabled = false; btn.textContent = 'Cambiar fecha'; }
+        return;
+      }
+      await refrescarRecitadosAdmin();
+      toast(`✅ Fecha cambiada al ${fechaConDia(fecha)} — movelo también en la agenda`);
+    }
+
+    async function deshacerRecitadoAdmin(id) {
+      const r = todosLosReclamos.find(x => x.id === id) || {};
+      if (!confirm(`¿Deshacer el turno de ${r.apellido || 'este paciente'}${r.nombre ? ', ' + r.nombre : ''}?\n\n` +
+        'Vuelve a "Por recitar" para llamar y dar turno. Si ya estaba cargado en la agenda, anulalo allá también.')) return;
+      const btn = document.getElementById(`btn-deshacer-${id}`);
+      if (btn) { btn.disabled = true; btn.textContent = '⏳ Deshaciendo...'; }
+      try {
+        await deshacerTurnoRecitado(id, 'Administrativo');
+      } catch(e) {
+        toast('❌ Error: ' + e.message, 'error');
+        if (btn) { btn.disabled = false; btn.textContent = '↩ Deshacer turno'; }
+        return;
+      }
+      await refrescarRecitadosAdmin();
+      toast('↩ Turno deshecho — volvió a "Por recitar"');
     }
 
     async function confirmarTurnoRecitado(id) {
@@ -837,9 +930,9 @@ function cargarStats(s) {
       const btn = document.getElementById(`btn-conf-${id}`);
       if (btn) { btn.disabled = true; btn.textContent = '⏳ Guardando...'; }
       try {
-        await asignarTurnoRecitado(id, fecha);
-        await recargar();
-        toast('✅ Turno asignado — el reclamo vuelve a la lista para el médico');
+        await asignarTurnoRecitado(id, fecha, 'Administrativo');
+        await refrescarRecitadosAdmin();
+        toast('✅ Turno asignado — está en "📅 Recitados (turno asignado)", ahí se puede cambiar o deshacer');
       } catch(e) {
         toast('❌ Error: ' + e.message, 'error');
         if (btn) { btn.disabled = false; btn.textContent = '✔ Confirmar turno'; }
